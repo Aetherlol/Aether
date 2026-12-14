@@ -2,10 +2,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="Aether"
-        android:hasCode="false"
         android:theme="@style/Aether">
         <activity
-            android:name="android.app.NativeActivity"
+            android:name=".MainActivity"
+android:screenOrientation="sensorLandscape"
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|uiMode">
             <meta-data android:name="android.app.lib_name" android:value="aether" />
