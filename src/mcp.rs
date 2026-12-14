@@ -105,7 +105,7 @@ fn tools() -> Value {
     ] })
 }
 
-fn call(scene: &mut Scene, name: &str, args: &Value) -> Result<String, String> {
+pub fn call(scene: &mut Scene, name: &str, args: &Value) -> Result<String, String> {
     let id = args["id"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
     let vector = |key: &str| serde_json::from_value::<[f32; 3]>(args[key].clone()).ok().map(Vec3::from_array);
     match name {

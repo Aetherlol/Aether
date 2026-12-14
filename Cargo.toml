@@ -12,6 +12,8 @@ android-activity = { version = "0.6", features = ["native-activity"] }
 glam = { version = "0.30", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
 [profile.release]
 opt-level = "z"

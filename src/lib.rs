@@ -1,11 +1,16 @@
+mod link;
 mod mcp;
 mod scene;
 
 use android_activity::AndroidApp;
 use eframe::egui::{self, Button, Color32, Frame, Pos2, Sense, Shape as Paint, Stroke, pos2, vec2};
 use glam::Vec3;
+use link::{Link, Settings, Status};
 use scene::{Scene, Shape};
-use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}},
+};
 
 const SURFACE: Color32 = Color32::from_rgb(255, 255, 255);
 const BACKDROP: Color32 = Color32::from_rgb(228, 232, 227);
@@ -24,6 +29,10 @@ struct Aether {
     scene: Arc<Mutex<Scene>>,
     allowed: Arc<AtomicBool>,
     server_running: bool,
+    link: Link,
+    settings: Settings,
+    settings_file: PathBuf,
+    panel_open: bool,
     notice: String,
     selected: Option<u32>,
     tool: Tool,
@@ -48,18 +57,60 @@ fn inside(point: Pos2, polygon: &[Pos2]) -> bool {
 
 impl Aether {
     fn toggle_ai(&mut self, ctx: &egui::Context) {
-        let enable = !self.allowed.load(Ordering::Relaxed);
-        if enable && !self.server_running {
-            match mcp::start(self.scene.clone(), self.allowed.clone(), ctx.clone()) {
-                Ok(()) => self.server_running = true,
-                Err(error) => {
-                    self.notice = format!("AI connection failed: {error}");
-                    return;
-                }
-            }
+        if self.allowed.load(Ordering::Relaxed) {
+            self.allowed.store(false, Ordering::Relaxed);
+            self.notice = String::new();
+            return;
         }
-        self.allowed.store(enable, Ordering::Relaxed);
-        self.notice = if enable { format!("AI can edit at http://{}/mcp", mcp::ADDRESS) } else { String::new() };
+        if self.settings.token.trim().is_empty() {
+            self.panel_open = true;
+            self.notice = "Enter your server token to connect".into();
+            return;
+        }
+        if !self.server_running && mcp::start(self.scene.clone(), self.allowed.clone(), ctx.clone()).is_ok() {
+            self.server_running = true;
+        }
+        self.allowed.store(true, Ordering::Relaxed);
+        self.link.start(self.settings.clone(), self.scene.clone(), self.allowed.clone(), ctx.clone());
+        self.notice = String::new();
+    }
+
+    fn status_text(&self) -> &'static str {
+        match self.link.status() {
+            Status::Online => "Connected",
+            Status::Connecting => "Connecting...",
+            Status::Retrying => "Reconnecting...",
+            Status::Off => "",
+        }
+    }
+
+    fn link_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.panel_open;
+        let mut saved = false;
+        egui::Window::new("AI link")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_TOP, vec2(0.0, 24.0))
+            .show(ctx, |ui| {
+                ui.label("Server");
+                ui.add(egui::TextEdit::singleline(&mut self.settings.server).desired_width(320.0));
+                ui.label("Token");
+                ui.add(egui::TextEdit::singleline(&mut self.settings.token).desired_width(320.0));
+                ui.horizontal(|ui| {
+                    if choice(ui, "Save", false) {
+                        saved = true;
+                    }
+                    if choice(ui, "Copy AI link", false) {
+                        ctx.copy_text(self.settings.ai_url());
+                    }
+                });
+            });
+        self.panel_open = open;
+        if saved {
+            self.settings.save(&self.settings_file);
+            self.notice = "Saved. Turn AI off and on to reconnect".into();
+        }
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, scene: &mut Scene) {
@@ -193,6 +244,12 @@ impl eframe::App for Aether {
                 ui.heading("Aether");
                 let on = self.allowed.load(Ordering::Relaxed);
                 toggle = choice(ui, if on { "Stop AI" } else { "Allow AI" }, on);
+                if choice(ui, "AI link", self.panel_open) {
+                    self.panel_open = !self.panel_open;
+                }
+                if on {
+                    ui.label(self.status_text());
+                }
             });
             if !self.notice.is_empty() {
                 ui.label(&self.notice);
@@ -203,15 +260,19 @@ impl eframe::App for Aether {
             .frame(Frame::new().fill(BACKDROP))
             .show(ui, |ui| self.viewport(ui, &mut scene));
         drop(scene);
+        let ctx = ui.ctx().clone();
+        self.link_window(&ctx);
         if toggle {
-            self.toggle_ai(ui.ctx());
+            self.toggle_ai(&ctx);
         }
     }
 }
 
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
-    let file = app.internal_data_path().unwrap_or_default().join("scene.json");
+    let folder = app.internal_data_path().unwrap_or_default();
+    let file = folder.join("scene.json");
+    let settings_file = folder.join("link.json");
     let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
     let result = eframe::run_native(
         "Aether",
@@ -227,6 +288,10 @@ fn android_main(app: AndroidApp) {
                 scene: Arc::new(Mutex::new(Scene::load(file))),
                 allowed: Arc::default(),
                 server_running: false,
+                link: Link::default(),
+                settings: Settings::load(&settings_file),
+                settings_file,
+                panel_open: false,
                 notice: String::new(),
                 selected: None,
                 tool: Tool::View,
