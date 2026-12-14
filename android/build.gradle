@@ -1,0 +1,15 @@
+plugins {
+    id "com.android.application" version "8.13.0"
+}
+
+android {
+    namespace = "app.aether"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "app.aether"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+}
