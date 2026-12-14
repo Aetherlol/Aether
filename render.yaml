@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: aether-mcp
+    runtime: rust
+    plan: free
+    rootDir: relay
+    buildCommand: cargo build --release
+    startCommand: ./target/release/aether-relay
+    healthCheckPath: /health
+    envVars:
+      - key: MCP_API_TOKEN
+        generateValue: true
