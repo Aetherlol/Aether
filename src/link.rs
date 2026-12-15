@@ -3,7 +3,10 @@ use eframe::egui::Context;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    io::ErrorKind,
+    collections::hash_map::RandomState,
+    fs::File,
+    hash::{BuildHasher, Hasher},
+    io::{ErrorKind, Read},
     net::TcpStream,
     path::Path,
     sync::{
@@ -15,7 +18,7 @@ use std::{
 };
 use tungstenite::{Error, Message, WebSocket, client::IntoClientRequest, connect, http::HeaderValue, stream::MaybeTlsStream};
 
-const DEFAULT_SERVER: &str = "aether-mcp.onrender.com";
+const SERVER: &str = "aether-mcp.onrender.com";
 const POLL: Duration = Duration::from_secs(1);
 const SILENCE: Duration = Duration::from_secs(75);
 const LONGEST_WAIT: u64 = 30;
@@ -39,41 +42,57 @@ impl Status {
     }
 }
 
+fn usable(token: &str) -> bool {
+    (24..=128).contains(&token.len()) && token.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+fn random_token() -> String {
+    let mut bytes = [0u8; 16];
+    let filled = File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut bytes)).is_ok();
+    if !filled {
+        for chunk in bytes.chunks_mut(8) {
+            let value = RandomState::new().build_hasher().finish().to_le_bytes();
+            chunk.copy_from_slice(&value[..chunk.len()]);
+        }
+    }
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
-    pub server: String,
-    pub token: String,
+    token: String,
 }
 
 impl Settings {
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
+        let saved = std::fs::read_to_string(path)
             .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_else(|| Self { server: DEFAULT_SERVER.into(), token: String::new() })
+            .and_then(|text| serde_json::from_str::<Self>(&text).ok())
+            .filter(|settings| usable(&settings.token));
+        saved.unwrap_or_else(|| {
+            let fresh = Self { token: random_token() };
+            fresh.save(path);
+            fresh
+        })
     }
 
-    pub fn save(&self, path: &Path) {
+    pub fn renew(&mut self, path: &Path) {
+        self.token = random_token();
+        self.save(path);
+    }
+
+    fn save(&self, path: &Path) {
         if let Ok(text) = serde_json::to_string(self) {
             let _ = std::fs::write(path, text);
         }
     }
 
-    fn host(&self) -> String {
-        self.server
-            .trim()
-            .trim_start_matches("https://")
-            .trim_start_matches("http://")
-            .trim_end_matches('/')
-            .to_string()
-    }
-
     fn phone_url(&self) -> String {
-        format!("wss://{}/phone", self.host())
+        format!("wss://{SERVER}/phone")
     }
 
     pub fn ai_url(&self) -> String {
-        format!("https://{}/mcp/{}", self.host(), self.token.trim())
+        format!("https://{SERVER}/mcp/{}", self.token)
     }
 }
 
@@ -153,7 +172,7 @@ impl Worker {
         let Ok(mut request) = url.as_str().into_client_request() else {
             return false;
         };
-        let Ok(bearer) = HeaderValue::from_str(&format!("Bearer {}", self.settings.token.trim())) else {
+        let Ok(bearer) = HeaderValue::from_str(&format!("Bearer {}", self.settings.token)) else {
             return false;
         };
         request.headers_mut().insert("Authorization", bearer);

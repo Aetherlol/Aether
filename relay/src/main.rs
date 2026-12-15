@@ -28,30 +28,29 @@ use tokio::{
 
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 const HEARTBEAT: Duration = Duration::from_secs(25);
+const MAX_ROOMS: usize = 500;
 
 type Shared = Arc<Relay>;
+type Room = (u64, mpsc::Sender<String>);
 
 struct Relay {
-    token: String,
-    link: Mutex<Option<(u64, mpsc::Sender<String>)>>,
-    waiting: Mutex<HashMap<u64, oneshot::Sender<Value>>>,
+    rooms: Mutex<HashMap<String, Room>>,
+    waiting: Mutex<HashMap<u64, (String, oneshot::Sender<Value>)>>,
     counter: AtomicU64,
 }
 
-impl Relay {
-    fn accepts(&self, candidate: &str) -> bool {
-        let (expected, given) = (self.token.as_bytes(), candidate.as_bytes());
-        expected.len() == given.len()
-            && expected.iter().zip(given).fold(0u8, |diff, (a, b)| diff | (a ^ b)) == 0
-    }
+fn valid(token: &str) -> bool {
+    (24..=128).contains(&token.len()) && token.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
 
-    fn authorized(&self, headers: &HeaderMap) -> bool {
-        headers
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "))
-            .is_some_and(|candidate| self.accepts(candidate))
-    }
+fn bearer(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .filter(|token| valid(token))
+        .map(str::to_string)
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -60,17 +59,12 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[tokio::main]
 async fn main() {
-    let token = env::var("MCP_API_TOKEN")
-        .ok()
-        .filter(|value| value.len() >= 16)
-        .expect("MCP_API_TOKEN must be set to at least 16 characters");
     let port = env::var("PORT")
         .ok()
         .and_then(|value| value.parse::<u16>().ok())
         .unwrap_or(10000);
     let relay = Arc::new(Relay {
-        token,
-        link: Mutex::new(None),
+        rooms: Mutex::new(HashMap::new()),
         waiting: Mutex::new(HashMap::new()),
         counter: AtomicU64::new(1),
     });
@@ -87,20 +81,20 @@ async fn main() {
 }
 
 async fn mcp_with_header(State(relay): State<Shared>, headers: HeaderMap, Json(message): Json<Value>) -> Response {
-    if !relay.authorized(&headers) {
+    let Some(token) = bearer(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
-    }
-    handle(relay, message).await
+    };
+    handle(relay, token, message).await
 }
 
 async fn mcp_with_path(State(relay): State<Shared>, Path(token): Path<String>, Json(message): Json<Value>) -> Response {
-    if !relay.accepts(&token) {
+    if !valid(&token) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    handle(relay, message).await
+    handle(relay, token, message).await
 }
 
-async fn handle(relay: Shared, message: Value) -> Response {
+async fn handle(relay: Shared, token: String, message: Value) -> Response {
     let Some(id) = message.get("id").cloned() else {
         return StatusCode::ACCEPTED.into_response();
     };
@@ -109,11 +103,11 @@ async fn handle(relay: Shared, message: Value) -> Response {
         Some("initialize") => json!({
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-11-25"),
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "Aether", "version": "0.1.0" }
+            "serverInfo": { "name": "Aether", "version": "0.2.0" }
         }),
         Some("ping") => json!({}),
         Some("tools/list") => tools(),
-        Some("tools/call") => forward(&relay, params).await,
+        Some("tools/call") => forward(&relay, &token, params).await,
         _ => {
             return Json(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found" } }))
                 .into_response();
@@ -126,14 +120,14 @@ fn failure(text: &str) -> Value {
     json!({ "content": [{ "type": "text", "text": text }], "isError": true })
 }
 
-async fn forward(relay: &Relay, params: &Value) -> Value {
-    let sender = locked(&relay.link).as_ref().map(|(_, sender)| sender.clone());
+async fn forward(relay: &Relay, token: &str, params: &Value) -> Value {
+    let sender = locked(&relay.rooms).get(token).map(|(_, sender)| sender.clone());
     let Some(sender) = sender else {
-        return failure("The Aether app is not connected. Open Aether on the phone and connect it to the server.");
+        return failure("The Aether app is not connected. Open Aether on the phone and turn AI on.");
     };
     let id = relay.counter.fetch_add(1, Ordering::Relaxed);
     let (reply, answer) = oneshot::channel();
-    locked(&relay.waiting).insert(id, reply);
+    locked(&relay.waiting).insert(id, (token.to_string(), reply));
     let request = json!({ "id": id, "name": params["name"], "arguments": params["arguments"] }).to_string();
     if sender.send(request).await.is_err() {
         locked(&relay.waiting).remove(&id);
@@ -149,16 +143,23 @@ async fn forward(relay: &Relay, params: &Value) -> Value {
 }
 
 async fn phone(State(relay): State<Shared>, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
-    if !relay.authorized(&headers) {
+    let Some(token) = bearer(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let full = {
+        let rooms = locked(&relay.rooms);
+        rooms.len() >= MAX_ROOMS && !rooms.contains_key(&token)
+    };
+    if full {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    upgrade.on_upgrade(move |socket| connection(relay, socket))
+    upgrade.on_upgrade(move |socket| connection(relay, token, socket))
 }
 
-async fn connection(relay: Shared, mut socket: WebSocket) {
+async fn connection(relay: Shared, token: String, mut socket: WebSocket) {
     let session = relay.counter.fetch_add(1, Ordering::Relaxed);
     let (outgoing, mut queue) = mpsc::channel::<String>(16);
-    *locked(&relay.link) = Some((session, outgoing));
+    locked(&relay.rooms).insert(token.clone(), (session, outgoing));
     let mut heartbeat = interval(HEARTBEAT);
     loop {
         tokio::select! {
@@ -171,7 +172,7 @@ async fn connection(relay: Shared, mut socket: WebSocket) {
                 None => break,
             },
             incoming = socket.recv() => match incoming {
-                Some(Ok(Message::Text(text))) => deliver(&relay, text.as_str()),
+                Some(Ok(Message::Text(text))) => deliver(&relay, &token, text.as_str()),
                 Some(Ok(_)) => {}
                 _ => break,
             },
@@ -182,20 +183,27 @@ async fn connection(relay: Shared, mut socket: WebSocket) {
             }
         }
     }
-    let mut link = locked(&relay.link);
-    if link.as_ref().is_some_and(|(current, _)| *current == session) {
-        *link = None;
+    let mut rooms = locked(&relay.rooms);
+    if rooms.get(&token).is_some_and(|(current, _)| *current == session) {
+        rooms.remove(&token);
     }
 }
 
-fn deliver(relay: &Relay, text: &str) {
+fn deliver(relay: &Relay, token: &str, text: &str) {
     let Ok(answer) = serde_json::from_str::<Value>(text) else {
         return;
     };
     let Some(id) = answer["id"].as_u64() else {
         return;
     };
-    let Some(reply) = locked(&relay.waiting).remove(&id) else {
+    let reply = {
+        let mut waiting = locked(&relay.waiting);
+        if !waiting.get(&id).is_some_and(|(owner, _)| owner == token) {
+            return;
+        }
+        waiting.remove(&id).map(|(_, reply)| reply)
+    };
+    let Some(reply) = reply else {
         return;
     };
     let result = json!({
@@ -208,15 +216,17 @@ fn deliver(relay: &Relay, text: &str) {
 fn tools() -> Value {
     let id = json!({ "type": "integer" });
     let vector = json!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
+    let shapes = json!(["cube", "sphere", "cylinder", "cone", "plane", "torus"]);
     let tool = |name: &str, about: &str, fields: Value, required: &[&str]| {
         json!({ "name": name, "description": about,
             "inputSchema": { "type": "object", "properties": fields, "required": required } })
     };
     json!({ "tools": [
         tool("list_objects", "List every object in the scene", json!({}), &[]),
-        tool("add_object", "Add a shape at the origin", json!({ "shape": { "type": "string", "enum": ["cube", "sphere", "cylinder"] } }), &["shape"]),
+        tool("add_object", "Add a shape at the origin", json!({ "shape": { "type": "string", "enum": shapes } }), &["shape"]),
         tool("update_object", "Change an object. Y is up, rotation is in degrees, color is RGB 0-255",
-            json!({ "id": id, "position": vector, "rotation": vector, "scale": vector, "color": vector }), &["id"]),
+            json!({ "id": id, "position": vector, "rotation": vector, "scale": vector, "color": vector, "visible": { "type": "boolean" } }), &["id"]),
+        tool("duplicate_object", "Copy an object", json!({ "id": id }), &["id"]),
         tool("delete_object", "Delete an object", json!({ "id": id }), &["id"]),
         tool("undo", "Undo the last change", json!({}), &[])
     ] })

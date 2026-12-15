@@ -71,7 +71,7 @@ fn reply(message: &Value, scene: &Mutex<Scene>) -> Value {
         Some("initialize") => json!({
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-11-25"),
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "Aether", "version": "0.1.0" }
+            "serverInfo": { "name": "Aether", "version": "0.2.0" }
         }),
         Some("ping") => json!({}),
         Some("tools/list") => tools(),
@@ -91,15 +91,17 @@ fn reply(message: &Value, scene: &Mutex<Scene>) -> Value {
 fn tools() -> Value {
     let id = json!({ "type": "integer" });
     let vector = json!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
+    let shapes = json!(["cube", "sphere", "cylinder", "cone", "plane", "torus"]);
     let tool = |name: &str, about: &str, fields: Value, required: &[&str]| {
         json!({ "name": name, "description": about,
             "inputSchema": { "type": "object", "properties": fields, "required": required } })
     };
     json!({ "tools": [
         tool("list_objects", "List every object in the scene", json!({}), &[]),
-        tool("add_object", "Add a shape at the origin", json!({ "shape": { "type": "string", "enum": ["cube", "sphere", "cylinder"] } }), &["shape"]),
+        tool("add_object", "Add a shape at the origin", json!({ "shape": { "type": "string", "enum": shapes } }), &["shape"]),
         tool("update_object", "Change an object. Y is up, rotation is in degrees, color is RGB 0-255",
-            json!({ "id": id, "position": vector, "rotation": vector, "scale": vector, "color": vector }), &["id"]),
+            json!({ "id": id, "position": vector, "rotation": vector, "scale": vector, "color": vector, "visible": { "type": "boolean" } }), &["id"]),
+        tool("duplicate_object", "Copy an object", json!({ "id": id }), &["id"]),
         tool("delete_object", "Delete an object", json!({ "id": id }), &["id"]),
         tool("undo", "Undo the last change", json!({}), &[])
     ] })
@@ -122,8 +124,13 @@ pub fn call(scene: &mut Scene, name: &str, args: &Value) -> Result<String, Strin
             object.rotation = vector("rotation").unwrap_or(object.rotation);
             object.scale = vector("scale").map_or(object.scale, |s| s.max(Vec3::splat(0.1)));
             object.color = serde_json::from_value(args["color"].clone()).unwrap_or(object.color);
+            object.visible = args["visible"].as_bool().unwrap_or(object.visible);
             if scene.save() { Ok("Updated".into()) } else { Err("Updated but not saved".into()) }
         }
+        "duplicate_object" => scene
+            .duplicate(id)
+            .map(|copy| format!("Duplicated as object {copy}"))
+            .ok_or_else(|| "No object with that id".into()),
         "delete_object" => scene.delete(id).then(|| "Deleted".into()).ok_or_else(|| "No object with that id".into()),
         "undo" => {
             scene.undo();
