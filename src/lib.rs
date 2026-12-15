@@ -781,7 +781,7 @@ impl Aether {
     }
 
     fn viewport(&mut self, ui: &mut egui::Ui, rect: Rect, scene: &mut Scene) {
-        let response = ui.interact(rect, ui.id().with("viewport"), Sense::click_and_drag());
+        let response = ui.interact(rect, egui::Id::new("viewport"), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, VIEWPORT);
         let view = self.camera(rect);
@@ -877,7 +877,7 @@ impl Aether {
                             Tool::Scale => painter.rect_filled(Rect::from_center_size(tip, vec2(12.0, 12.0)), 1.0, color),
                             Tool::Rotate => painter.circle_stroke(tip, 8.0, Stroke::new(2.5, color)),
                             _ => painter.circle_filled(tip, 8.0, color),
-                        }
+                        };
                     }
                 }
                 painter.circle_filled(origin, 4.0, ORANGE);
