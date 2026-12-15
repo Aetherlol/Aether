@@ -30,6 +30,17 @@ impl Shape {
             Self::Torus => "Torus",
         }
     }
+
+    pub fn triangles(self) -> usize {
+        match self {
+            Self::Cube => 12,
+            Self::Sphere => 288,
+            Self::Cylinder => 76,
+            Self::Cone => 38,
+            Self::Plane => 2,
+            Self::Torus => 400,
+        }
+    }
 }
 
 fn visible_by_default() -> bool {
@@ -51,6 +62,7 @@ pub struct Object {
 pub struct Face {
     pub points: Vec<Vec3>,
     pub inside: Option<Vec3>,
+    pub normals: Option<Vec<Vec3>>,
 }
 
 impl Object {
@@ -62,11 +74,16 @@ impl Object {
         let [x, y, z] = self.rotation.to_array().map(f32::to_radians);
         let turn = Quat::from_euler(EulerRot::XYZ, x, y, z);
         let place = |p: Vec3| turn * (p * self.scale) + self.position;
+        let tilt = |n: Vec3| (turn * (n / self.scale)).normalize_or_zero();
         mesh(self.shape)
             .into_iter()
-            .map(|face| {
+            .map(|(face, smooth)| {
                 let inside = reference(self.shape, &face).map(place);
-                Face { points: face.into_iter().map(place).collect(), inside }
+                let normals = smooth.then(|| {
+                    let middle = face.iter().sum::<Vec3>() / face.len() as f32;
+                    face.iter().map(|p| tilt(surface_normal(self.shape, *p, middle))).collect()
+                });
+                Face { points: face.into_iter().map(place).collect(), inside, normals }
             })
             .collect()
     }
@@ -88,7 +105,24 @@ fn reference(shape: Shape, face: &[Vec3]) -> Option<Vec3> {
     }
 }
 
-fn mesh(shape: Shape) -> Vec<Vec<Vec3>> {
+fn surface_normal(shape: Shape, point: Vec3, middle: Vec3) -> Vec3 {
+    match shape {
+        Shape::Sphere => point.normalize_or_zero(),
+        Shape::Cylinder => Vec3::new(point.x, 0.0, point.z).normalize_or_zero(),
+        Shape::Cone => {
+            let flat = Vec3::new(point.x, 0.0, point.z);
+            let radial = if flat.length() > 1e-4 { flat } else { Vec3::new(middle.x, 0.0, middle.z) };
+            (radial.normalize_or_zero() + Vec3::Y * 0.5).normalize_or_zero()
+        }
+        Shape::Torus => {
+            let center = Vec3::new(point.x, 0.0, point.z).normalize_or_zero() * TORUS_MAJOR;
+            (point - center).normalize_or_zero()
+        }
+        Shape::Cube | Shape::Plane => Vec3::Y,
+    }
+}
+
+fn mesh(shape: Shape) -> Vec<(Vec<Vec3>, bool)> {
     match shape {
         Shape::Cube => [Vec3::X, Vec3::Y, Vec3::Z]
             .into_iter()
@@ -96,7 +130,7 @@ fn mesh(shape: Shape) -> Vec<Vec<Vec3>> {
             .map(|n| {
                 let side = Vec3::new(n.y, n.z, n.x);
                 let up = n.cross(side);
-                [-side - up, side - up, side + up, up - side].map(|c| (n + c) * 0.5).to_vec()
+                ([-side - up, side - up, side + up, up - side].map(|c| (n + c) * 0.5).to_vec(), false)
             })
             .collect(),
         Shape::Sphere => (0..10)
@@ -112,30 +146,35 @@ fn mesh(shape: Shape) -> Vec<Vec<Vec3>> {
                     } else if row == 9 {
                         face.pop();
                     }
-                    face
+                    (face, true)
                 })
             })
             .collect(),
         Shape::Cylinder => {
-            let mut faces: Vec<Vec<Vec3>> = (0..20)
-                .map(|i| vec![ring(i, 20, 0.5, -0.5), ring(i + 1, 20, 0.5, -0.5), ring(i + 1, 20, 0.5, 0.5), ring(i, 20, 0.5, 0.5)])
+            let mut faces: Vec<(Vec<Vec3>, bool)> = (0..20)
+                .map(|i| {
+                    (vec![ring(i, 20, 0.5, -0.5), ring(i + 1, 20, 0.5, -0.5), ring(i + 1, 20, 0.5, 0.5), ring(i, 20, 0.5, 0.5)], true)
+                })
                 .collect();
-            faces.extend([-0.5, 0.5].map(|h| (0..20).map(|i| ring(i, 20, 0.5, h)).collect()));
+            faces.extend([-0.5, 0.5].map(|h| ((0..20).map(|i| ring(i, 20, 0.5, h)).collect::<Vec<Vec3>>(), false)));
             faces
         }
         Shape::Cone => {
-            let mut faces: Vec<Vec<Vec3>> = (0..20)
-                .map(|i| vec![ring(i, 20, 0.5, -0.5), ring(i + 1, 20, 0.5, -0.5), Vec3::new(0.0, 0.5, 0.0)])
+            let mut faces: Vec<(Vec<Vec3>, bool)> = (0..20)
+                .map(|i| (vec![ring(i, 20, 0.5, -0.5), ring(i + 1, 20, 0.5, -0.5), Vec3::new(0.0, 0.5, 0.0)], true))
                 .collect();
-            faces.push((0..20).map(|i| ring(i, 20, 0.5, -0.5)).collect());
+            faces.push(((0..20).map(|i| ring(i, 20, 0.5, -0.5)).collect(), false));
             faces
         }
-        Shape::Plane => vec![vec![
-            Vec3::new(-0.5, 0.0, -0.5),
-            Vec3::new(0.5, 0.0, -0.5),
-            Vec3::new(0.5, 0.0, 0.5),
-            Vec3::new(-0.5, 0.0, 0.5),
-        ]],
+        Shape::Plane => vec![(
+            vec![
+                Vec3::new(-0.5, 0.0, -0.5),
+                Vec3::new(0.5, 0.0, -0.5),
+                Vec3::new(0.5, 0.0, 0.5),
+                Vec3::new(-0.5, 0.0, 0.5),
+            ],
+            false,
+        )],
         Shape::Torus => (0..TORUS_RING)
             .flat_map(|u| {
                 (0..TORUS_TUBE).map(move |v| {
@@ -145,7 +184,7 @@ fn mesh(shape: Shape) -> Vec<Vec<Vec3>> {
                         let reach = TORUS_MAJOR + TORUS_MINOR * tube.cos();
                         Vec3::new(reach * around.cos(), TORUS_MINOR * tube.sin(), reach * around.sin())
                     };
-                    vec![at(u, v), at(u + 1, v), at(u + 1, v + 1), at(u, v + 1)]
+                    (vec![at(u, v), at(u + 1, v), at(u + 1, v + 1), at(u, v + 1)], true)
                 })
             })
             .collect(),

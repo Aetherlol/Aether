@@ -18,22 +18,22 @@ use std::{
     time::Duration,
 };
 
-const APP: Color32 = Color32::from_rgb(24, 24, 24);
-const PANEL: Color32 = Color32::from_rgb(43, 43, 43);
-const HEADER: Color32 = Color32::from_rgb(51, 51, 51);
+const APP: Color32 = Color32::from_rgb(29, 29, 29);
+const PANEL: Color32 = Color32::from_rgb(48, 48, 48);
+const HEADER: Color32 = Color32::from_rgb(48, 48, 48);
+const POPUP: Color32 = Color32::from_rgb(24, 24, 24);
 const FIELD: Color32 = Color32::from_rgb(29, 29, 29);
 const BUTTON: Color32 = Color32::from_rgb(84, 84, 84);
-const BUTTON_HOVER: Color32 = Color32::from_rgb(104, 104, 104);
+const BUTTON_HOVER: Color32 = Color32::from_rgb(101, 101, 101);
 const BLUE: Color32 = Color32::from_rgb(71, 114, 179);
 const ORANGE: Color32 = Color32::from_rgb(255, 160, 40);
 const GREEN: Color32 = Color32::from_rgb(120, 190, 80);
-const TEXT: Color32 = Color32::from_rgb(222, 222, 222);
+const TEXT: Color32 = Color32::from_rgb(230, 230, 230);
 const MUTED: Color32 = Color32::from_rgb(150, 150, 150);
-const VIEWPORT: Color32 = Color32::from_rgb(58, 58, 58);
-const GRID: Color32 = Color32::from_rgb(68, 68, 68);
-const GRID_MAJOR: Color32 = Color32::from_rgb(84, 84, 84);
-const WIRE: Color32 = Color32::from_rgb(176, 176, 176);
-const OVERLAY: Color32 = Color32::from_rgb(200, 200, 200);
+const VIEWPORT_CENTER: Color32 = Color32::from_rgb(61, 61, 61);
+const VIEWPORT_EDGE: Color32 = Color32::from_rgb(48, 48, 48);
+const WIRE: Color32 = Color32::from_rgb(12, 12, 12);
+const OVERLAY: Color32 = Color32::from_rgb(215, 215, 215);
 
 const AXIS_COLORS: [Color32; 3] = [
     Color32::from_rgb(237, 66, 88),
@@ -42,6 +42,7 @@ const AXIS_COLORS: [Color32; 3] = [
 ];
 const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
 const DIRECTIONS: [Vec3; 6] = [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z];
+const VIEW_NAMES: [&str; 6] = ["Right", "Left", "Top", "Bottom", "Front", "Back"];
 const SHAPES: [Shape; 6] = [Shape::Cube, Shape::Sphere, Shape::Cylinder, Shape::Cone, Shape::Plane, Shape::Torus];
 const SWATCHES: [[u8; 3]; 8] = [
     [196, 150, 106],
@@ -56,6 +57,7 @@ const SWATCHES: [[u8; 3]; 8] = [
 
 const TOOLBAR_WIDTH: f32 = 112.0;
 const SIDEBAR_WIDTH: f32 = 272.0;
+const VIEWPORT_BAR: f32 = 38.0;
 const HANDLE_REACH: f32 = 72.0;
 const PITCH_LIMIT: f32 = 1.4;
 
@@ -132,17 +134,48 @@ struct View {
     right: Vec3,
     up: Vec3,
     focal: f32,
+    distance: f32,
+    ortho: bool,
+    key: Vec3,
+    fill: Vec3,
+    half: Vec3,
 }
 
 impl View {
     fn project(&self, point: Vec3) -> Option<Pos2> {
         let v = point - self.eye;
-        let depth = -v.dot(self.back);
-        (depth > 0.1).then(|| self.rect.center() + vec2(v.dot(self.right), -v.dot(self.up)) * self.focal / depth)
+        let scale = if self.ortho {
+            self.focal / self.distance
+        } else {
+            let depth = -v.dot(self.back);
+            if depth <= 0.1 {
+                return None;
+            }
+            self.focal / depth
+        };
+        Some(self.rect.center() + vec2(v.dot(self.right), -v.dot(self.up)) * scale)
     }
 
     fn depth(&self, point: Vec3) -> f32 {
-        (-(point - self.eye).dot(self.back)).max(0.1)
+        if self.ortho { self.distance } else { (-(point - self.eye).dot(self.back)).max(0.1) }
+    }
+
+    fn depth_along(&self, point: Vec3) -> f32 {
+        -(point - self.eye).dot(self.back)
+    }
+
+    fn toward(&self, point: Vec3) -> Vec3 {
+        if self.ortho { self.back } else { self.eye - point }
+    }
+
+    fn shade(&self, base: [u8; 3], normal: Vec3) -> Color32 {
+        let diffuse = normal.dot(self.key).max(0.0);
+        let fill = normal.dot(self.fill).max(0.0) * 0.22;
+        let rim = (1.0 - normal.dot(self.back).clamp(0.0, 1.0)).powi(3) * 0.1;
+        let gloss = normal.dot(self.half).max(0.0).powf(20.0) * 0.18;
+        let light = 0.3 + 0.62 * diffuse + fill + rim;
+        let [r, g, b] = base.map(|c| (c as f32 * light + 255.0 * gloss).min(255.0) as u8);
+        Color32::from_rgb(r, g, b)
     }
 }
 
@@ -150,7 +183,7 @@ struct Drawn {
     depth: f32,
     id: u32,
     points: Vec<Pos2>,
-    fill: Color32,
+    colors: Vec<Color32>,
 }
 
 struct Aether {
@@ -160,6 +193,8 @@ struct Aether {
     link: Link,
     settings: Settings,
     settings_file: PathBuf,
+    clipboard_file: PathBuf,
+    copy_started: Option<f64>,
     ai_open: bool,
     notice: String,
     notice_until: f64,
@@ -171,6 +206,8 @@ struct Aether {
     look: Look,
     show_grid: bool,
     snap: bool,
+    ortho: bool,
+    view_name: Option<&'static str>,
     yaw: f32,
     pitch: f32,
     distance: f32,
@@ -185,14 +222,14 @@ fn apply_theme(ctx: &egui::Context) {
         style.spacing.interact_size = vec2(36.0, 32.0);
         let visuals = &mut style.visuals;
         visuals.panel_fill = PANEL;
-        visuals.window_fill = PANEL;
-        visuals.window_stroke = Stroke::new(1.0, APP);
+        visuals.window_fill = POPUP;
+        visuals.window_stroke = Stroke::new(1.0, Color32::from_rgb(61, 61, 61));
         visuals.extreme_bg_color = FIELD;
         visuals.faint_bg_color = HEADER;
         visuals.override_text_color = Some(TEXT);
         visuals.selection.bg_fill = BLUE;
         visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
-        let radius = CornerRadius::same(3);
+        let radius = CornerRadius::same(4);
         visuals.widgets.noninteractive.bg_fill = PANEL;
         visuals.widgets.noninteractive.corner_radius = radius;
         visuals.widgets.inactive.bg_fill = BUTTON;
@@ -372,6 +409,33 @@ impl Aether {
         ctx.request_repaint_after(Duration::from_secs(5));
     }
 
+    fn watch_copy(&mut self, ctx: &egui::Context) {
+        let Some(started) = self.copy_started else { return };
+        if !self.clipboard_file.exists() {
+            self.copy_started = None;
+            self.notify(ctx, "AI link copied");
+        } else if ctx.input(|i| i.time) - started > 3.0 {
+            self.copy_started = None;
+            let _ = std::fs::remove_file(&self.clipboard_file);
+            self.notify(ctx, "Copy failed");
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+    }
+
+    fn start_copy(&mut self, ctx: &egui::Context) {
+        let temp = self.clipboard_file.with_extension("tmp");
+        let written = std::fs::write(&temp, self.settings.ai_url())
+            .and_then(|_| std::fs::rename(&temp, &self.clipboard_file))
+            .is_ok();
+        if written {
+            self.copy_started = Some(ctx.input(|i| i.time));
+            ctx.request_repaint_after(Duration::from_millis(200));
+        } else {
+            self.notify(ctx, "Could not copy the link");
+        }
+    }
+
     fn toggle_ai(&mut self, ctx: &egui::Context) {
         if self.allowed.load(Ordering::Relaxed) {
             self.allowed.store(false, Ordering::Relaxed);
@@ -442,10 +506,7 @@ impl Aether {
                 self.settings.renew(&self.settings_file);
                 self.notify(ctx, "New link created. Turn AI on again");
             }
-            Command::CopyLink => {
-                ctx.copy_text(self.settings.ai_url());
-                self.notify(ctx, "AI link copied");
-            }
+            Command::CopyLink => self.start_copy(ctx),
         }
     }
 
@@ -470,18 +531,28 @@ impl Aether {
                 self.pitch = 0.0;
             }
         }
+        self.view_name = Some(VIEW_NAMES[index.min(5)]);
+        self.ortho = true;
     }
 
     fn camera(&self, rect: Rect) -> View {
         let back = Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), self.yaw.cos() * self.pitch.cos());
         let right = Vec3::new(self.yaw.cos(), 0.0, -self.yaw.sin());
+        let up = back.cross(right);
+        let key = (back * 0.55 + up * 0.65 - right * 0.45).normalize();
+        let fill = (back * 0.4 - up * 0.3 + right * 0.8).normalize();
         View {
             rect,
             eye: self.target + back * self.distance,
             back,
             right,
-            up: back.cross(right),
+            up,
             focal: rect.width().min(rect.height()) * 1.2,
+            distance: self.distance,
+            ortho: self.ortho,
+            key,
+            fill,
+            half: (key + back).normalize(),
         }
     }
 
@@ -528,6 +599,9 @@ impl Aether {
                 ui.radio_value(&mut self.look, Look::Wire, "Wireframe");
                 ui.checkbox(&mut self.show_grid, "Floor grid");
                 ui.checkbox(&mut self.snap, "Snap");
+                if ui.checkbox(&mut self.ortho, "Orthographic").changed() {
+                    self.view_name = None;
+                }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let on = self.allowed.load(Ordering::Relaxed);
@@ -552,7 +626,10 @@ impl Aether {
     fn status_bar(&self, ui: &mut egui::Ui, scene: &Scene) {
         ui.horizontal(|ui| {
             let name = self.selected.and_then(|id| scene.get(id)).map_or_else(|| "None".to_string(), Object::name);
+            let tris: usize = scene.objects.iter().filter(|o| o.visible).map(|o| o.shape.triangles()).sum();
             ui.label(RichText::new(format!("Objects {}", scene.objects.len())).color(MUTED).size(12.0));
+            ui.separator();
+            ui.label(RichText::new(format!("Tris {tris}")).color(MUTED).size(12.0));
             ui.separator();
             ui.label(RichText::new(format!("Selected {name}")).color(MUTED).size(12.0));
             ui.separator();
@@ -605,15 +682,49 @@ impl Aether {
         let area = ui.max_rect();
         let toolbar = Rect::from_min_max(area.min, pos2(area.min.x + TOOLBAR_WIDTH, area.max.y));
         let sidebar = Rect::from_min_max(pos2(area.max.x - SIDEBAR_WIDTH, area.min.y), area.max);
-        let viewport = Rect::from_min_max(pos2(toolbar.max.x + 1.0, area.min.y), pos2(sidebar.min.x - 1.0, area.max.y));
+        let stage = Rect::from_min_max(pos2(toolbar.max.x + 1.0, area.min.y), pos2(sidebar.min.x - 1.0, area.max.y));
+        let bar = Rect::from_min_max(stage.min, pos2(stage.max.x, stage.min.y + VIEWPORT_BAR));
+        let viewport = Rect::from_min_max(pos2(stage.min.x, bar.max.y), stage.max);
         ui.painter().rect_filled(toolbar, 0.0, PANEL);
         ui.painter().rect_filled(sidebar, 0.0, PANEL);
-        ui.scope_builder(UiBuilder::new().max_rect(toolbar.shrink(6.0)), |ui| self.toolbar(ui));
+        ui.scope_builder(UiBuilder::new().max_rect(toolbar.shrink(6.0)), |ui| self.toolbar(ui, commands));
         ui.scope_builder(UiBuilder::new().max_rect(sidebar), |ui| self.sidebar(ui, scene, commands));
         self.viewport(ui, viewport, scene);
+        self.viewport_bar(ui, bar);
     }
 
-    fn toolbar(&mut self, ui: &mut egui::Ui) {
+    fn viewport_bar(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        ui.painter().rect_filled(rect, 0.0, HEADER);
+        ui.scope_builder(UiBuilder::new().max_rect(rect.shrink2(vec2(8.0, 3.0))), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Object Mode").color(TEXT));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let size = vec2(46.0, 30.0);
+                    let solid = self.look == Look::Solid;
+                    if ui.add(Button::new("Solid").selected(solid).min_size(size)).clicked() {
+                        self.look = Look::Solid;
+                    }
+                    if ui.add(Button::new("Wire").selected(!solid).min_size(size)).clicked() {
+                        self.look = Look::Wire;
+                    }
+                    ui.add_space(8.0);
+                    let projection = if self.ortho { "Ortho" } else { "Persp" };
+                    if ui.add(Button::new(projection).selected(self.ortho).min_size(size)).clicked() {
+                        self.ortho = !self.ortho;
+                        self.view_name = None;
+                    }
+                    if ui.add(Button::new("Snap").selected(self.snap).min_size(size)).clicked() {
+                        self.snap = !self.snap;
+                    }
+                    if ui.add(Button::new("Floor").selected(self.show_grid).min_size(size)).clicked() {
+                        self.show_grid = !self.show_grid;
+                    }
+                });
+            });
+        });
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui, commands: &mut Vec<Command>) {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
@@ -631,12 +742,8 @@ impl Aether {
                             self.axis_lock = if active { None } else { Some(index) };
                         }
                     }
-                    if ui.add(Button::new("Snap").selected(self.snap).min_size(vec2(44.0, 40.0))).clicked() {
-                        self.snap = !self.snap;
-                    }
-                    let wire = self.look == Look::Wire;
-                    if ui.add(Button::new("Wire").selected(wire).min_size(vec2(44.0, 40.0))).clicked() {
-                        self.look = if wire { Look::Solid } else { Look::Wire };
+                    if ui.add(Button::new("Frame").min_size(vec2(44.0, 40.0))).clicked() {
+                        commands.push(Command::Frame);
                     }
                 });
             });
@@ -648,7 +755,8 @@ impl Aether {
         let split = area.min.y + (area.height() * 0.38).max(110.0);
         let top = Rect::from_min_max(area.min, pos2(area.max.x, split));
         let bottom = Rect::from_min_max(pos2(area.min.x, split + 1.0), area.max);
-        ui.painter().rect_filled(Rect::from_min_max(pos2(area.min.x, split), pos2(area.max.x, split + 1.0)), 0.0, APP);
+        ui.painter().rect_filled(top, 0.0, APP);
+        ui.painter().rect_filled(Rect::from_min_max(pos2(area.min.x, split), pos2(area.max.x, split + 1.0)), 0.0, Color32::BLACK);
         ui.scope_builder(UiBuilder::new().max_rect(top), |ui| self.outliner(ui, scene, commands));
         ui.scope_builder(UiBuilder::new().max_rect(bottom), |ui| self.properties(ui, scene, commands));
     }
@@ -763,6 +871,9 @@ impl Aether {
     fn advance(&mut self, delta: Vec2, view: &View, scene: &mut Scene) {
         match &mut self.drag {
             Drag::Orbit => {
+                if self.view_name.take().is_some() {
+                    self.ortho = false;
+                }
                 self.yaw -= delta.x * 0.01;
                 self.pitch = (self.pitch + delta.y * 0.01).clamp(-PITCH_LIMIT, PITCH_LIMIT);
             }
@@ -783,46 +894,66 @@ impl Aether {
     fn viewport(&mut self, ui: &mut egui::Ui, rect: Rect, scene: &mut Scene) {
         let response = ui.interact(rect, egui::Id::new("viewport"), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, VIEWPORT);
+        let mut backdrop = egui::epaint::Mesh::default();
+        backdrop.colored_vertex(rect.center(), VIEWPORT_CENTER);
+        for corner in [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()] {
+            backdrop.colored_vertex(corner, VIEWPORT_EDGE);
+        }
+        for i in 0..4u32 {
+            backdrop.add_triangle(0, 1 + i, 1 + (i + 1) % 4);
+        }
+        painter.add(Paint::mesh(backdrop));
         let view = self.camera(rect);
         let focus = self.selected.and_then(|id| scene.get(id)).map(|object| object.position);
 
         if self.show_grid {
             for i in -10..=10 {
                 let n = i as f32;
-                let tone = if i % 5 == 0 { GRID_MAJOR } else { GRID };
-                let (along_z, along_x) = if i == 0 {
-                    (AXIS_COLORS[2].gamma_multiply(0.7), AXIS_COLORS[0].gamma_multiply(0.7))
-                } else {
-                    (tone, tone)
-                };
+                let major = i % 5 == 0;
                 let width = if i == 0 { 1.6 } else { 1.0 };
-                for (a, b, color) in [
-                    (Vec3::new(n, 0.0, -10.0), Vec3::new(n, 0.0, 10.0), along_z),
-                    (Vec3::new(-10.0, 0.0, n), Vec3::new(10.0, 0.0, n), along_x),
-                ] {
-                    if let (Some(a), Some(b)) = (view.project(a), view.project(b)) {
-                        painter.line_segment([a, b], Stroke::new(width, color));
+                for along_x in [false, true] {
+                    let (red, green, blue, alpha) = match (i, along_x) {
+                        (0, true) => {
+                            let c = AXIS_COLORS[0];
+                            (c.r(), c.g(), c.b(), 200.0)
+                        }
+                        (0, false) => {
+                            let c = AXIS_COLORS[2];
+                            (c.r(), c.g(), c.b(), 200.0)
+                        }
+                        _ => (102, 102, 102, if major { 110.0 } else { 60.0 }),
+                    };
+                    for step in 0..20 {
+                        let point = |s: f32| if along_x { Vec3::new(s, 0.0, n) } else { Vec3::new(n, 0.0, s) };
+                        let (from, to) = (point(-10.0 + step as f32), point(-9.0 + step as f32));
+                        let fade = (1.0 - ((from + to) * 0.5 - self.target).length() / 11.0).clamp(0.0, 1.0);
+                        if fade <= 0.0 {
+                            continue;
+                        }
+                        if let (Some(a), Some(b)) = (view.project(from), view.project(to)) {
+                            let color = Color32::from_rgba_unmultiplied(red, green, blue, (alpha * fade) as u8);
+                            painter.line_segment([a, b], Stroke::new(width, color));
+                        }
                     }
                 }
             }
         }
 
-        let light = Vec3::new(0.4, 0.8, 0.5).normalize();
         let mut drawn: Vec<Drawn> = Vec::new();
         let mut wires: Vec<(Vec<Pos2>, bool)> = Vec::new();
-        let mut edges: HashMap<([i32; 3], [i32; 3]), (Pos2, Pos2, u32)> = HashMap::new();
+        let mut edges: HashMap<(u32, [i32; 3], [i32; 3]), (Pos2, Pos2, u32)> = HashMap::new();
         for object in scene.objects.iter().filter(|object| object.visible) {
             let chosen = self.selected == Some(object.id);
             for face in object.faces() {
                 let count = face.points.len();
                 let middle = face.points.iter().sum::<Vec3>() / count as f32;
                 let mut normal = (face.points[1] - face.points[0]).cross(face.points[2] - face.points[0]).normalize_or_zero();
-                let outward = face.inside.map_or(view.eye - middle, |inside| middle - inside);
+                let toward = view.toward(middle);
+                let outward = face.inside.map_or(toward, |inside| middle - inside);
                 if normal.dot(outward) < 0.0 {
                     normal = -normal;
                 }
-                let facing = normal.dot(view.eye - middle) > 0.0;
+                let facing = normal.dot(toward) > 0.0;
                 if !facing && self.look == Look::Solid {
                     continue;
                 }
@@ -835,33 +966,49 @@ impl Aether {
                 if !facing {
                     continue;
                 }
-                if chosen {
+                if self.look == Look::Solid {
                     for i in 0..count {
                         let next = (i + 1) % count;
                         let (ka, kb) = (key(face.points[i]), key(face.points[next]));
-                        let pair = if ka < kb { (ka, kb) } else { (kb, ka) };
+                        let pair = if ka < kb { (object.id, ka, kb) } else { (object.id, kb, ka) };
                         edges.entry(pair).or_insert((points[i], points[next], 0)).2 += 1;
                     }
                 }
-                let shade = 0.45 + 0.55 * normal.dot(light).max(0.0);
-                let [r, g, b] = object.color.map(|c| (c as f32 * shade) as u8);
-                drawn.push(Drawn { depth: middle.distance_squared(view.eye), id: object.id, points, fill: Color32::from_rgb(r, g, b) });
+                let colors = (0..count)
+                    .map(|i| view.shade(object.color, face.normals.as_ref().map_or(normal, |normals| normals[i])))
+                    .collect();
+                drawn.push(Drawn { depth: view.depth_along(middle), id: object.id, points, colors });
             }
         }
         drawn.sort_by(|a, b| b.depth.total_cmp(&a.depth));
         if self.look == Look::Solid {
+            let mut surface = egui::epaint::Mesh::default();
             for face in &drawn {
-                painter.add(Paint::convex_polygon(face.points.clone(), face.fill, Stroke::new(0.6, face.fill)));
+                let first = surface.vertices.len() as u32;
+                for (point, color) in face.points.iter().zip(&face.colors) {
+                    surface.colored_vertex(*point, *color);
+                }
+                for i in 1..face.points.len() as u32 - 1 {
+                    surface.add_triangle(first, first + i, first + i + 1);
+                }
+            }
+            if !surface.is_empty() {
+                painter.add(Paint::mesh(surface));
+            }
+            for (key, (a, b, count)) in &edges {
+                if *count == 1 && self.selected != Some(key.0) {
+                    painter.line_segment([*a, *b], Stroke::new(1.0, Color32::from_black_alpha(120)));
+                }
+            }
+            for (key, (a, b, count)) in &edges {
+                if *count == 1 && self.selected == Some(key.0) {
+                    painter.line_segment([*a, *b], Stroke::new(2.4, ORANGE));
+                }
             }
         }
         for (points, chosen) in wires {
-            let (width, color) = if chosen { (1.6, ORANGE) } else { (1.0, WIRE) };
+            let (width, color) = if chosen { (1.8, ORANGE) } else { (1.2, WIRE) };
             painter.add(Paint::closed_line(points, Stroke::new(width, color)));
-        }
-        for (a, b, count) in edges.values() {
-            if *count == 1 {
-                painter.line_segment([*a, *b], Stroke::new(2.2, ORANGE));
-            }
         }
 
         if let Some(position) = focus {
@@ -885,7 +1032,9 @@ impl Aether {
         }
 
         let name = self.selected.and_then(|id| scene.get(id)).map_or_else(String::new, Object::name);
-        painter.text(rect.min + vec2(14.0, 12.0), Align2::LEFT_TOP, "User Perspective", FontId::proportional(14.0), OVERLAY);
+        let kind = if self.ortho { "Orthographic" } else { "Perspective" };
+        let title = format!("{} {kind}", self.view_name.unwrap_or("User"));
+        painter.text(rect.min + vec2(14.0, 12.0), Align2::LEFT_TOP, title, FontId::proportional(14.0), OVERLAY);
         let caption = if name.is_empty() { "(1) Collection".to_string() } else { format!("(1) Collection | {name}") };
         painter.text(rect.min + vec2(14.0, 32.0), Align2::LEFT_TOP, caption, FontId::proportional(12.0), MUTED);
 
@@ -953,6 +1102,7 @@ impl Aether {
 impl eframe::App for Aether {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.watch_copy(&ctx);
         let shared = self.scene.clone();
         let mut scene = shared.lock().unwrap_or_else(|e| e.into_inner());
         let mut commands: Vec<Command> = Vec::new();
@@ -980,6 +1130,7 @@ fn android_main(app: AndroidApp) {
     let folder = app.internal_data_path().unwrap_or_default();
     let file = folder.join("scene.json");
     let settings_file = folder.join("link.json");
+    let clipboard_file = folder.join("clipboard.txt");
     let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
     let result = eframe::run_native(
         "Aether",
@@ -993,6 +1144,8 @@ fn android_main(app: AndroidApp) {
                 link: Link::default(),
                 settings: Settings::load(&settings_file),
                 settings_file,
+                clipboard_file,
+                copy_started: None,
                 ai_open: false,
                 notice: String::new(),
                 notice_until: 0.0,
@@ -1004,6 +1157,8 @@ fn android_main(app: AndroidApp) {
                 look: Look::Solid,
                 show_grid: true,
                 snap: false,
+                ortho: false,
+                view_name: None,
                 yaw: 0.7,
                 pitch: 0.5,
                 distance: 8.0,
