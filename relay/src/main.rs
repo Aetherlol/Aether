@@ -103,7 +103,7 @@ async fn handle(relay: Shared, token: String, message: Value) -> Response {
         Some("initialize") => json!({
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-11-25"),
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "Aether", "version": "0.2.0" }
+            "serverInfo": { "name": "Aether", "version": "0.4.0" }
         }),
         Some("ping") => json!({}),
         Some("tools/list") => tools(),
@@ -206,28 +206,15 @@ fn deliver(relay: &Relay, token: &str, text: &str) {
     let Some(reply) = reply else {
         return;
     };
-    let result = json!({
-        "content": [{ "type": "text", "text": answer["text"].as_str().unwrap_or("") }],
-        "isError": answer["isError"].as_bool().unwrap_or(false)
-    });
+    let content = if answer["content"].is_array() {
+        answer["content"].clone()
+    } else {
+        json!([{ "type": "text", "text": answer["text"].as_str().unwrap_or("") }])
+    };
+    let result = json!({ "content": content, "isError": answer["isError"].as_bool().unwrap_or(false) });
     let _ = reply.send(result);
 }
 
 fn tools() -> Value {
-    let id = json!({ "type": "integer" });
-    let vector = json!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 });
-    let shapes = json!(["cube", "sphere", "cylinder", "cone", "plane", "torus"]);
-    let tool = |name: &str, about: &str, fields: Value, required: &[&str]| {
-        json!({ "name": name, "description": about,
-            "inputSchema": { "type": "object", "properties": fields, "required": required } })
-    };
-    json!({ "tools": [
-        tool("list_objects", "List every object in the scene", json!({}), &[]),
-        tool("add_object", "Add a shape at the origin", json!({ "shape": { "type": "string", "enum": shapes } }), &["shape"]),
-        tool("update_object", "Change an object. Y is up, rotation is in degrees, color is RGB 0-255",
-            json!({ "id": id, "position": vector, "rotation": vector, "scale": vector, "color": vector, "visible": { "type": "boolean" } }), &["id"]),
-        tool("duplicate_object", "Copy an object", json!({ "id": id }), &["id"]),
-        tool("delete_object", "Delete an object", json!({ "id": id }), &["id"]),
-        tool("undo", "Undo the last change", json!({}), &[])
-    ] })
+    serde_json::from_str(include_str!("../../src/tools.json")).unwrap_or_else(|_| json!({ "tools": [] }))
 }

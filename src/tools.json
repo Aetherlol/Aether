@@ -1,0 +1,1007 @@
+{
+ "tools": [
+  {
+   "name": "get_scene",
+   "description": "Full scene state: every object (id, name, shape, parent, children, local transform, color, material, world bounding box), environment, camera and selection. Call this first and after edits.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  },
+  {
+   "name": "list_objects",
+   "description": "Compact object list: id, name, shape, parent, bounding box.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  },
+  {
+   "name": "screenshot",
+   "description": "Render the current viewport to a PNG so you can check proportions and fix mistakes. Uses the scene camera, lights and materials.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "width": {
+      "type": "integer",
+      "minimum": 160,
+      "maximum": 1920
+     },
+     "height": {
+      "type": "integer",
+      "minimum": 160,
+      "maximum": 1080
+     },
+     "wire": {
+      "type": "boolean"
+     },
+     "grid": {
+      "type": "boolean"
+     },
+     "highlight": {
+      "type": "boolean",
+      "description": "Outline the selected object"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "add_object",
+   "description": "Create one object. Primitives are about 1 unit in size. Use name to refer to it later in the same batch.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "shape": {
+      "type": "string",
+      "enum": [
+       "cube",
+       "sphere",
+       "cylinder",
+       "cone",
+       "plane",
+       "torus",
+       "capsule",
+       "pyramid",
+       "wedge",
+       "ramp",
+       "stairs",
+       "ring",
+       "hemisphere",
+       "group"
+      ]
+     },
+     "name": {
+      "type": "string"
+     },
+     "parent": {
+      "description": "Parent object id or name; position is then local to it",
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "position": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3,
+      "description": "Local to the parent (world if no parent). Y is up."
+     },
+     "rotation": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3,
+      "description": "Euler degrees XYZ"
+     },
+     "scale": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+     },
+     "color": {
+      "description": "Color as [r,g,b] 0-255 or '#rrggbb'",
+      "oneOf": [
+       {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "visible": {
+      "type": "boolean"
+     },
+     "locked": {
+      "type": "boolean"
+     },
+     "roughness": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "0 mirror-like, 1 matte"
+     },
+     "metallic": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+     },
+     "emissive": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 10,
+      "description": "Glow strength. The object's color is emitted."
+     },
+     "opacity": {
+      "type": "number",
+      "minimum": 0.02,
+      "maximum": 1,
+      "description": "1 solid, lower is transparent"
+     },
+     "texture": {
+      "description": "Procedural texture name, or null to clear",
+      "oneOf": [
+       {
+        "type": "string",
+        "enum": [
+         "checker",
+         "stripes",
+         "grid",
+         "bricks",
+         "noise",
+         "wood",
+         "marble"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "texture_scale": {
+      "type": "number",
+      "description": "Pattern repeats per unit"
+     },
+     "texture_color": {
+      "description": "Color as [r,g,b] 0-255 or '#rrggbb'",
+      "oneOf": [
+       {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3
+       },
+       {
+        "type": "string"
+       }
+      ]
+     }
+    },
+    "required": [
+     "shape"
+    ]
+   }
+  },
+  {
+   "name": "update_object",
+   "description": "Change an object. Only the fields you pass change. Set name to rename it. Set parent to an id/name, or null to detach.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "target": {
+      "description": "Object id (number) or name (string)",
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "name": {
+      "type": "string"
+     },
+     "parent": {
+      "description": "Parent id/name, or null",
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "position": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3,
+      "description": "Local to the parent (world if no parent). Y is up."
+     },
+     "rotation": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3,
+      "description": "Euler degrees XYZ"
+     },
+     "scale": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+     },
+     "color": {
+      "description": "Color as [r,g,b] 0-255 or '#rrggbb'",
+      "oneOf": [
+       {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "visible": {
+      "type": "boolean"
+     },
+     "locked": {
+      "type": "boolean"
+     },
+     "roughness": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "0 mirror-like, 1 matte"
+     },
+     "metallic": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+     },
+     "emissive": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 10,
+      "description": "Glow strength. The object's color is emitted."
+     },
+     "opacity": {
+      "type": "number",
+      "minimum": 0.02,
+      "maximum": 1,
+      "description": "1 solid, lower is transparent"
+     },
+     "texture": {
+      "description": "Procedural texture name, or null to clear",
+      "oneOf": [
+       {
+        "type": "string",
+        "enum": [
+         "checker",
+         "stripes",
+         "grid",
+         "bricks",
+         "noise",
+         "wood",
+         "marble"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "texture_scale": {
+      "type": "number",
+      "description": "Pattern repeats per unit"
+     },
+     "texture_color": {
+      "description": "Color as [r,g,b] 0-255 or '#rrggbb'",
+      "oneOf": [
+       {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3
+       },
+       {
+        "type": "string"
+       }
+      ]
+     }
+    },
+    "required": [
+     "target"
+    ]
+   }
+  },
+  {
+   "name": "batch",
+   "description": "Run many tool calls in one request, in order. Much faster than separate calls. Objects created earlier can be referred to by name. Counts as one undo step.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "operations": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+       "type": "object",
+       "properties": {
+        "tool": {
+         "type": "string"
+        },
+        "args": {
+         "type": "object"
+        }
+       },
+       "required": [
+        "tool"
+       ]
+      }
+     }
+    },
+    "required": [
+     "operations"
+    ]
+   }
+  },
+  {
+   "name": "delete_object",
+   "description": "Delete an object and everything parented to it.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "target": {
+      "description": "Object id (number) or name (string)",
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     }
+    },
+    "required": [
+     "target"
+    ]
+   }
+  },
+  {
+   "name": "duplicate_object",
+   "description": "Copy an object with its children.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "target": {
+      "description": "Object id (number) or name (string)",
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "target"
+    ]
+   }
+  },
+  {
+   "name": "rename_object",
+   "description": "Rename an object.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "target": {
+      "description": "Object id (number) or name (string)",
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "target",
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "select_object",
+   "description": "Select an object in the app, or pass null to clear.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "target": {
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "lock_object",
+   "description": "Lock or unlock an object. Locked objects cannot be edited by touch or by tools.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "target": {
+      "description": "Object id (number) or name (string)",
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "locked": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "target",
+     "locked"
+    ]
+   }
+  },
+  {
+   "name": "group_objects",
+   "description": "Put objects into a new group so they move, rotate and scale together. Returns the group id.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "targets": {
+      "type": "array",
+      "items": {
+       "description": "Object id (number) or name (string)",
+       "oneOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      }
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "targets"
+    ]
+   }
+  },
+  {
+   "name": "ungroup_object",
+   "description": "Dissolve a group, keeping children where they are.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "target": {
+      "description": "Object id (number) or name (string)",
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     }
+    },
+    "required": [
+     "target"
+    ]
+   }
+  },
+  {
+   "name": "set_parent",
+   "description": "Parent an object to another (or null to detach) while keeping its world position.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "target": {
+      "description": "Object id (number) or name (string)",
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "parent": {
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "target",
+     "parent"
+    ]
+   }
+  },
+  {
+   "name": "set_material",
+   "description": "Set material properties on an object.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "target": {
+      "description": "Object id (number) or name (string)",
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "color": {
+      "description": "Color as [r,g,b] 0-255 or '#rrggbb'",
+      "oneOf": [
+       {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "roughness": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "0 mirror-like, 1 matte"
+     },
+     "metallic": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+     },
+     "emissive": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 10,
+      "description": "Glow strength. The object's color is emitted."
+     },
+     "opacity": {
+      "type": "number",
+      "minimum": 0.02,
+      "maximum": 1,
+      "description": "1 solid, lower is transparent"
+     },
+     "texture": {
+      "description": "Procedural texture name, or null to clear",
+      "oneOf": [
+       {
+        "type": "string",
+        "enum": [
+         "checker",
+         "stripes",
+         "grid",
+         "bricks",
+         "noise",
+         "wood",
+         "marble"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "texture_scale": {
+      "type": "number",
+      "description": "Pattern repeats per unit"
+     },
+     "texture_color": {
+      "description": "Color as [r,g,b] 0-255 or '#rrggbb'",
+      "oneOf": [
+       {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3
+       },
+       {
+        "type": "string"
+       }
+      ]
+     }
+    },
+    "required": [
+     "target"
+    ]
+   }
+  },
+  {
+   "name": "set_camera",
+   "description": "Move the camera. Give position and target, or distance. fov in degrees.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "position": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+     },
+     "target": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+     },
+     "distance": {
+      "type": "number"
+     },
+     "fov": {
+      "type": "number",
+      "minimum": 10,
+      "maximum": 120
+     },
+     "ortho": {
+      "type": "boolean"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "set_environment",
+   "description": "Sky gradient and ambient light level.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sky_top": {
+      "description": "Color as [r,g,b] 0-255 or '#rrggbb'",
+      "oneOf": [
+       {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "sky_bottom": {
+      "description": "Color as [r,g,b] 0-255 or '#rrggbb'",
+      "oneOf": [
+       {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "ambient": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 3
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "set_sun",
+   "description": "Directional light. direction is the way the light travels, for example [-0.4,-1,-0.3].",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "direction": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+     },
+     "color": {
+      "description": "Color as [r,g,b] 0-255 or '#rrggbb'",
+      "oneOf": [
+       {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "intensity": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 10
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "add_light",
+   "description": "Add a point light.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "position": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+     },
+     "color": {
+      "description": "Color as [r,g,b] 0-255 or '#rrggbb'",
+      "oneOf": [
+       {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 3,
+        "maxItems": 3
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "intensity": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 20
+     },
+     "range": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 100
+     },
+     "parent": {
+      "description": "Object id (number) or name (string)",
+      "oneOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "undo",
+   "description": "Undo the last change.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  },
+  {
+   "name": "redo",
+   "description": "Redo the last undone change.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  },
+  {
+   "name": "clear_scene",
+   "description": "Remove every object.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  },
+  {
+   "name": "export_model",
+   "description": "Export the scene as a glb (glTF) or obj file. The file is saved to the phone's Downloads/Aether folder.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "format": {
+      "type": "string",
+      "enum": [
+       "glb",
+       "obj"
+      ]
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "format"
+    ]
+   }
+  },
+  {
+   "name": "import_model",
+   "description": "Import a glb/gltf or obj model. Pass glb/gltf as base64 in data, obj as text in text (or base64 in data).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "format": {
+      "type": "string",
+      "enum": [
+       "glb",
+       "gltf",
+       "obj"
+      ]
+     },
+     "data": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "scale": {
+      "type": "number"
+     }
+    },
+    "required": [
+     "format"
+    ]
+   }
+  },
+  {
+   "name": "save_project",
+   "description": "Save the scene as a named project on the phone.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "load_project",
+   "description": "Load a saved project by name.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "list_projects",
+   "description": "List saved project names.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  }
+ ]
+}

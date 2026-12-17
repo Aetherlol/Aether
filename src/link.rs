@@ -214,11 +214,10 @@ impl Worker {
             mcp::call(&mut scene, request["name"].as_str().unwrap_or(""), &request["arguments"])
         };
         self.ctx.request_repaint();
-        let (text, failed) = match outcome {
-            Ok(text) => (text, false),
-            Err(text) => (text, true),
-        };
-        Some(json!({ "id": id, "text": text, "isError": failed }).to_string())
+        Some(match outcome {
+            Ok(blocks) => json!({ "id": id, "content": blocks, "isError": false }).to_string(),
+            Err(text) => json!({ "id": id, "text": text, "isError": true }).to_string(),
+        })
     }
 }
 
